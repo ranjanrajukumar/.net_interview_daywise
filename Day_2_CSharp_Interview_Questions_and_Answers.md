@@ -1,4 +1,4 @@
-# Day 1 -- C# and .NET Interview Questions with Answers
+# Day 2 -- C# and .NET Interview Questions with Answers
 
 **Level:** Experienced .NET Developer\
 **Purpose:** Interview revision notes\
