@@ -1,4 +1,457 @@
-# Day 1 – Topic 28: Advanced Memory Management in C#
+# Day 4 – Topic 27: Advanced Garbage Collection (GC) in .NET
+
+## 1. What is Garbage Collection?
+
+Garbage Collection (GC) is an automatic memory-management mechanism provided by the .NET runtime.
+
+When an object is created, memory is generally allocated for it on the managed heap. The object remains alive while it is reachable through references from GC roots. When it is no longer reachable, it becomes eligible for collection. The GC decides when to reclaim its memory.
+
+```csharp
+public class Student
+{
+    public string Name { get; set; } = string.Empty;
+}
+
+Student student = new Student { Name = "Raju" };
+student = null; // Eligible for GC if no other references exist.
+```
+
+Setting a variable to `null` does not immediately destroy the object.
+
+**Interview answer:** Garbage Collection is an automatic memory-management mechanism provided by the .NET runtime. The GC tracks object references, identifies objects that are no longer reachable from GC roots, and reclaims their memory. It may also compact parts of the managed heap to reduce fragmentation.
+
+## 2. What is the Managed Heap?
+
+The managed heap is a memory area managed by the .NET Garbage Collector. Reference-type objects are generally allocated there.
+
+```csharp
+Student student = new Student();
+```
+
+Here, `student` is a reference variable, while the `Student` object is generally allocated on the managed heap.
+
+The runtime can allocate objects efficiently using an allocation pointer. When space becomes insufficient, the runtime may trigger garbage collection.
+
+## 3. What are GC Roots?
+
+GC roots are starting references used by the GC to determine which objects are reachable. The GC follows references from these roots. Reachable objects are considered alive; objects that cannot be reached are eligible for collection.
+
+Common roots include:
+1. Local variables and parameters that are live according to the runtime.
+2. Static fields.
+3. References in CPU registers and active thread stacks.
+4. Handles maintained by the runtime.
+5. Certain runtime-managed references.
+
+```csharp
+public class Student
+{
+    public string Name { get; set; } = "";
+}
+
+public class Program
+{
+    static Student? student;
+
+    public static void Main()
+    {
+        student = new Student { Name = "Raju" };
+    }
+}
+```
+
+The static field can keep the object reachable for the lifetime of the application.
+
+**Interview answer:** GC roots are the starting references used by the Garbage Collector to determine object reachability. The GC follows references from these roots. Objects that cannot be reached from any GC root are eligible for collection.
+
+## 4. What are GC Generations?
+
+.NET uses generational garbage collection because many newly created objects have short lifetimes. It divides objects into three primary generations.
+
+### Generation 0
+Contains newly allocated objects and is collected frequently. Examples include temporary strings, DTOs, temporary collections, and objects created during request processing.
+
+### Generation 1
+Contains objects that survived a Gen 0 collection. It acts as an intermediate generation between short-lived and long-lived objects.
+
+### Generation 2
+Contains objects that have survived earlier collections and have been promoted. Examples may include long-lived application objects, objects referenced by static fields, caches, and objects retained by singleton services.
+
+A Gen 2 collection is generally more expensive because it examines a larger portion of the managed heap.
+
+**Interview answer:** .NET GC uses Gen 0, Gen 1, and Gen 2. Gen 0 contains newly allocated objects and is collected frequently. Objects that survive a Gen 0 collection may be promoted to Gen 1; survivors of further collections may be promoted to Gen 2. This strategy allows the GC to focus frequently on short-lived objects instead of examining the entire heap every time.
+
+## 5. Practical example: Object promotion
+
+Suppose 100 Student objects are created. After some time, 80 are no longer reachable and 20 remain reachable. During a Gen 0 collection, the GC can reclaim the 80 unreachable objects. The 20 surviving objects may be promoted to Gen 1 and, if they survive further collections, eventually to Gen 2.
+
+```csharp
+public class Student
+{
+    public int Id { get; set; }
+}
+
+var students = new List<Student>();
+
+for (int i = 0; i < 100; i++)
+{
+    students.Add(new Student { Id = i });
+}
+
+students.RemoveRange(20, 80); // Remaining 20 are still referenced.
+```
+
+Removing items from the list removes those references. Assuming no other references exist, the removed objects become eligible for collection. Promotion depends on GC activity, not simply elapsed time.
+
+## 6. What is LOH (Large Object Heap)?
+
+LOH stands for Large Object Heap. It is used for allocating large managed objects. In modern .NET, objects around 85,000 bytes or larger are generally allocated on the LOH; the exact threshold depends on object size and runtime implementation details.
+
+Examples include large arrays, byte buffers, character arrays, and data-processing buffers.
+
+```csharp
+byte[] buffer = new byte[100_000];
+```
+
+Important characteristics:
+1. Large objects are generally treated as Generation 2 objects for collection purposes.
+2. LOH collection is associated with Gen 2 garbage collection.
+3. LOH is generally not compacted during every collection.
+4. Fragmentation can occur when large objects are repeatedly allocated and released.
+5. LOH compaction can be requested in specific scenarios.
+
+For APIs generating large Excel files, PDFs, or reports, repeated large byte-array allocations can create memory pressure. Consider streaming output, reusing buffers where appropriate, using `ArrayPool<T>` for temporary buffers, and avoiding unnecessary large allocations.
+
+**Interview answer:** LOH is the Large Object Heap, used for large managed allocations, typically around 85,000 bytes or larger. LOH objects are generally treated as Gen 2 objects and are collected during Gen 2 garbage collection. Unnecessary large allocations can increase memory pressure and fragmentation, so streaming and buffer pooling may help.
+
+## 7. Workstation GC vs Server GC
+
+**Workstation GC** is designed primarily for client applications and workloads where minimizing interference with application responsiveness is important. It generally uses a smaller GC resource footprint than Server GC.
+
+**Server GC** is designed for high-throughput server applications. It can use multiple GC heaps and dedicated GC threads to take advantage of multiple processors.
+
+| Workstation GC | Server GC |
+|---|---|
+| Designed for client-oriented workloads | Designed for server workloads |
+| Generally smaller resource footprint | Can use more memory and CPU resources |
+| Focuses on application responsiveness | Focuses on throughput |
+| Common in desktop scenarios | Common in high-throughput server scenarios |
+
+Server GC can be a good choice for high-throughput ASP.NET Core APIs, but the best configuration depends on workload, hosting environment, and memory limits.
+
+## 8. What is Background GC?
+
+Background GC allows certain Gen 2 collections to run concurrently with application threads. This reduces the amount of time application threads must wait for garbage collection. Foreground Gen 0 and Gen 1 collections may still occur during a background Gen 2 collection.
+
+**Interview answer:** Background GC allows the .NET runtime to perform a Gen 2 collection concurrently with application execution for much of the collection process. It is designed to improve responsiveness and throughput by reducing pauses in suitable workloads.
+
+## 9. What is a Memory Leak in .NET?
+
+A memory leak occurs when an application retains references to objects that it no longer needs. Because those objects remain reachable, the GC cannot reclaim their memory.
+
+### Example: Static collection retaining objects
+
+```csharp
+public class Student
+{
+    public string Name { get; set; } = "";
+}
+
+public class StudentCache
+{
+    private static readonly List<Student> Students = new();
+
+    public static void AddStudent(string name)
+    {
+        Students.Add(new Student { Name = name });
+    }
+}
+```
+
+The static list remains reachable for the lifetime of the application. Objects retained in it cannot be collected while those references remain. If the list grows continuously, memory usage can increase continuously.
+
+Prevention:
+1. Remove unused objects from collections.
+2. Avoid unnecessary static references.
+3. Unsubscribe from events when subscribers are no longer needed.
+4. Dispose resources such as streams and database connections.
+5. Avoid retaining unnecessary request data in singleton services.
+6. Use memory profiling tools to investigate object retention.
+
+A managed memory leak often occurs because objects remain reachable even though the application no longer needs them.
+
+## 10. What is GC.Collect()?
+
+`GC.Collect()` requests garbage collection.
+
+```csharp
+GC.Collect();
+GC.WaitForPendingFinalizers();
+```
+
+Developers should generally avoid calling `GC.Collect()` manually in normal application code because it can trigger expensive collections, increase latency, and reduce throughput. The runtime normally manages collection timing more effectively.
+
+**Interview answer:** `GC.Collect()` requests that the Garbage Collector perform a collection. I generally avoid calling it manually because the runtime manages collection based on memory pressure and allocation patterns. Manual collection should only be considered after profiling and for a specific reason.
+
+## 11. Finalization vs IDisposable
+
+### IDisposable
+
+`IDisposable` is an interface used for deterministic resource cleanup.
+
+```csharp
+public class FileManager : IDisposable
+{
+    private readonly FileStream _stream;
+
+    public FileManager(string path)
+    {
+        _stream = new FileStream(path, FileMode.OpenOrCreate);
+    }
+
+    public void Dispose()
+    {
+        _stream.Dispose();
+    }
+}
+```
+
+Usage:
+
+```csharp
+using (var manager = new FileManager("data.txt"))
+{
+    // Use file manager.
+}
+```
+
+The `using` statement ensures `Dispose()` is called when execution leaves the scope, including when an exception occurs.
+
+### Finalizer
+
+A finalizer is a cleanup mechanism that the runtime can invoke through the GC finalization process.
+
+```csharp
+public class ResourceManager
+{
+    ~ResourceManager()
+    {
+        // Finalization logic.
+    }
+}
+```
+
+Finalizers are nondeterministic. We cannot predict exactly when they will execute. For unmanaged resources, prefer `SafeHandle` and the appropriate disposal pattern rather than writing finalizers unnecessarily.
+
+| IDisposable | Finalizer |
+|---|---|
+| Explicit cleanup mechanism | Runtime-managed finalization |
+| Called using `Dispose()` | Invoked by the GC finalization process |
+| Predictable cleanup timing when used correctly | Unpredictable timing |
+| Suitable for deterministic resource cleanup | Fallback for unmanaged resource cleanup |
+| Can be used with `using` | Cannot be called through `using` |
+
+## 12. How to monitor GC in .NET?
+
+Useful tools:
+- Visual Studio Diagnostic Tools.
+- Visual Studio Memory Usage profiler.
+- `dotnet-counters`.
+- `dotnet-trace`.
+- `dotnet-dump`.
+- PerfView.
+
+Useful metrics:
+- GC heap size.
+- Allocation rate.
+- Gen 0, Gen 1, and Gen 2 collection counts.
+- LOH size.
+- Time spent in GC.
+
+Example:
+
+```bash
+dotnet-counters monitor --process-id <PID> System.Runtime
+```
+
+This helps investigate allocation and GC behavior in a running .NET application.
+
+# 13. Advanced Interview Questions with Detailed Answers
+
+### Q1. Why does .NET use generational garbage collection?
+
+.NET uses generational garbage collection because most objects in an application have a short lifetime.
+
+For example, when an API processes an HTTP request, it may create temporary DTOs, strings, and other objects. Many become unreachable after the request completes.
+
+Instead of collecting the entire managed heap frequently, the GC focuses on Generation 0 first. Objects that survive collections are promoted to older generations.
+
+This approach improves garbage collection efficiency and application performance.
+
+### Q2. What happens when Gen 0 collection occurs?
+
+When a Gen 0 collection occurs, the GC identifies reachable objects using GC roots.
+
+Objects that are no longer reachable are considered garbage, and their memory can be reclaimed.
+
+Objects that survive can be promoted to Generation 1. This collection is generally less expensive than a full Gen 2 collection.
+
+### Q3. Why is Gen 2 collection expensive?
+
+Gen 2 contains long-lived objects. A Gen 2 collection involves examining a larger portion of the managed heap, including older generations. It can also involve LOH collection.
+
+Therefore, it can take more time and cause noticeable application pauses depending on heap size and workload.
+
+### Q4. Can memory leaks happen in C# even with Garbage Collection?
+
+Yes. The GC collects only objects that are no longer reachable.
+
+If an application unnecessarily retains references through static fields, event subscriptions, caches, or long-lived collections, those objects remain reachable and cannot be reclaimed by the GC.
+
+### Q5. What is the difference between managed and unmanaged memory?
+
+Managed memory is memory whose allocation and lifetime are managed by the .NET runtime. The GC manages reclamation of managed objects.
+
+Unmanaged resources are resources outside the GC's direct memory-management responsibility. Examples include operating system handles, native memory allocations, and certain external resources.
+
+Developers should release owned unmanaged resources deterministically using `IDisposable`, `SafeHandle`, and appropriate cleanup patterns.
+
+### Q6. What is the difference between Server GC and Workstation GC?
+
+Workstation GC is primarily designed for client-oriented workloads and responsiveness.
+
+Server GC is designed for server workloads and can use multiple GC heaps and threads to improve throughput.
+
+Server GC can be useful for high-throughput ASP.NET Core applications. The best configuration depends on actual workload characteristics and available resources.
+
+### Q7. How would you troubleshoot high memory usage in an ASP.NET Core API?
+
+First, I would monitor the application's memory usage and GC metrics.
+
+Then I would check allocation rate, Gen 2 collection frequency, LOH size, and the number of live objects.
+
+I would use tools such as Visual Studio Memory Profiler or `dotnet-dump` to inspect memory snapshots.
+
+I would investigate static collections, singleton services, event subscriptions, large buffers, and unnecessary object retention.
+
+Finally, I would optimize allocations, dispose external resources, and verify the improvement through performance testing.
+
+# 14. Advanced GC Quiz – Questions and Answers
+
+### Q1. What happens to an object that survives a Generation 0 collection?
+
+**Correct answer: B – It can be promoted to Generation 1.**
+
+An object that survives a Gen 0 collection may be promoted to Gen 1, provided it remains reachable.
+
+### Q2. Which heap is generally used for objects around 85,000 bytes or larger?
+
+**Correct answer: B – Large Object Heap.**
+
+Large objects, typically around 85,000 bytes or larger, are generally allocated on the LOH.
+
+### Q3. Why can a static List cause a memory leak?
+
+**Correct answer: B – It can retain references to objects unnecessarily.**
+
+A static collection can remain reachable for the lifetime of the application. Objects retained in the collection cannot be collected while those references remain.
+
+### Q4. Which generation is associated with LOH collection?
+
+**Correct answer: C – Generation 2.**
+
+LOH collection is associated with Gen 2 garbage collection.
+
+### Q5. Why should we avoid calling GC.Collect() frequently?
+
+**Correct answer: B – It can cause unnecessary collection overhead and pauses.**
+
+The runtime normally manages garbage collection automatically. Frequent manual collection can reduce performance and increase latency.
+
+# 15. Quick Revision Notes
+
+| Concept | Remember this |
+|---|---|
+| Garbage Collection | Automatic memory reclamation |
+| Managed Heap | Memory managed by .NET GC |
+| GC Roots | Starting references for reachability analysis |
+| Gen 0 | Newly allocated, short-lived objects |
+| Gen 1 | Intermediate generation |
+| Gen 2 | Long-lived objects |
+| LOH | Large Object Heap |
+| Workstation GC | Client-oriented workload |
+| Server GC | Server-oriented workload |
+| Background GC | Concurrent Gen 2 collection support |
+| Memory Leak | Unnecessary retention of reachable objects |
+| GC.Collect() | Explicit request for garbage collection |
+| IDisposable | Deterministic resource cleanup |
+| Finalizer | Runtime-managed finalization |
+| dotnet-counters | Runtime performance monitoring |
+
+# 16. Practical Interview Scenarios
+
+### Scenario 1: 100 Student objects
+
+Suppose you create 100 Student objects. After some time, 20 objects are still referenced and 80 objects are no longer reachable.
+
+**Expected answer:**
+
+During a Gen 0 collection, the GC identifies the 80 unreachable objects and reclaims their memory.
+
+The 20 reachable objects remain alive. Those surviving objects may be promoted to Gen 1. If they survive further collections, they may eventually be promoted to Gen 2.
+
+### Scenario 2: Static cache
+
+An ASP.NET Core application stores every request's data in a static List.
+
+**Expected answer:**
+
+The static List remains reachable for the application's lifetime. All objects referenced by the List remain reachable as well.
+
+Therefore, the GC cannot reclaim those objects while they remain in the collection.
+
+I would implement a bounded cache with an eviction policy and avoid retaining unnecessary request data.
+
+### Scenario 3: Large PDF generation
+
+An API generates large PDF files and stores the entire output in byte arrays.
+
+**Expected answer:**
+
+Large byte arrays may be allocated on the Large Object Heap. Repeated large allocations can increase memory pressure and LOH fragmentation.
+
+I would investigate streaming the PDF output, reducing unnecessary allocations, and using buffer pooling where appropriate.
+
+### Scenario 4: High memory usage
+
+An ASP.NET Core API shows continuously increasing memory usage.
+
+**Expected answer:**
+
+I would first monitor allocation rate, GC heap size, generation collection counts, and LOH usage.
+
+Then I would capture memory snapshots and compare retained objects.
+
+I would investigate static references, singleton services, event subscriptions, and large collections.
+
+After identifying the cause, I would optimize object lifetime and verify the fix with profiling.
+
+## Key Interview Takeaway
+
+1. GC collects unreachable managed objects.
+2. GC roots determine object reachability.
+3. Gen 0, Gen 1, and Gen 2 represent object generations.
+4. Surviving objects may be promoted to older generations.
+5. LOH handles large managed allocations.
+6. Memory leaks can happen when unnecessary references are retained.
+7. `IDisposable` is used for deterministic resource cleanup.
+8. Avoid calling `GC.Collect()` without a measured reason.
+9. Use profiling tools to investigate memory problems.
+10. Understand GC behavior when designing high-throughput ASP.NET Core applications.
+
+
+
+# Day 4 – Topic 28: Advanced Memory Management in C#
 
 Experienced .NET Developer Training
 
